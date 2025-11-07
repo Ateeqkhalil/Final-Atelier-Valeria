@@ -1,0 +1,5 @@
+{
+  "name": "Login Screen timtimsim - Atelier Valeria AI Photoshoot",
+  "description": "An AI-powered feature for Atelier Valeria that allows uploading a clothing design reference image and automatically generating new images of a model wearing that clothing in different poses.",
+  "requestFramePermissions": []
+}
