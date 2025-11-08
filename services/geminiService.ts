@@ -1,3 +1,4 @@
+
 import { GoogleGenAI, Modality, Type } from "@google/genai";
 import { GenerationOptions, GeminiPart } from '../types';
 
@@ -143,6 +144,17 @@ export const CLOTHES_PROMPT_CONFIG = {
   ]
 };
 
+export const SHOES_PROMPT_CONFIG = {
+  style: "Ultra-realistic, high-detail product photograph with a sharp focus on the shoe. Emphasize the materials, texture, and construction. The lighting should highlight the shoe's form and details.",
+  exclude: "Exclude distracting background elements, props unless specified, and visible brand names or logos not part of the original shoe design.",
+  steps: [
+    "Three-quarter view of a single shoe, as if floating in the center of the frame.",
+    "A pair of shoes, one standing upright and the other lying on its side to show the sole and profile.",
+    "Direct side profile view of a single shoe.",
+    "Close-up detail shot focusing on a unique feature like a buckle, stitching, or texture."
+  ]
+};
+
 // Generates a preview image for a custom model based on a prompt
 export const generateModelPreview = async (prompt: string): Promise<{ imageUrl: string; imagePart: GeminiPart }> => {
   if (!process.env.API_KEY) {
@@ -170,7 +182,7 @@ export const generateProductInsights = async (productParts: GeminiPart[]): Promi
     contents: { parts: [...productParts, {text: prompt}]},
   });
   
-  return response.text;
+  return response.text ?? "Product insights could not be generated at this time.";
 };
 
 // Generate shot suggestions for a product
@@ -200,7 +212,11 @@ The descriptions should be clear, concise, and suitable for a text-to-image mode
     }
   });
 
-  const jsonStr = response.text.trim();
+  const jsonStr = response.text?.trim();
+  if (!jsonStr) {
+      console.error("API returned empty text for shot suggestions.", JSON.stringify(response, null, 2));
+      throw new Error("The AI failed to generate shot suggestions because the response was empty.");
+  }
   const parsed = JSON.parse(jsonStr);
   if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) {
       return parsed;
@@ -239,7 +255,11 @@ Do not include any markdown formatting.`;
     }
   });
 
-  const jsonStr = response.text.trim();
+  const jsonStr = response.text?.trim();
+  if (!jsonStr) {
+      console.error("API returned empty text for ambiance suggestions.", JSON.stringify(response, null, 2));
+      throw new Error("The AI failed to generate ambiance suggestions because the response was empty.");
+  }
   const parsed = JSON.parse(jsonStr);
   if (Array.isArray(parsed) && parsed.every(item => typeof item === 'object' && 'name' in item && 'prompt' in item)) {
       return parsed;
@@ -267,6 +287,7 @@ const LIGHTING_PROMPTS: { [key: string]: string } = {
 const getBasePrompt = (options: GenerationOptions, hasModel: boolean): string => {
   const lightingText = LIGHTING_PROMPTS[options.lightingStyle] || LIGHTING_PROMPTS['dark_evening'];
   const sceneText = `The scene **must be exactly**: ${options.ambiancePrompt}. **Do not deviate from this scene description.** The overall mood of the image must match the scene.`;
+  const negativePrompt = "IMPORTANT: Avoid common AI artifacts. Ensure hands and feet are anatomically correct. Do not generate any text, logos, or watermarks on the image. The image should be free of blur unless it's a natural depth of field effect. No distorted or malformed features.";
   
   let base = '';
   if (options.category === 'clothes') {
@@ -274,10 +295,11 @@ const getBasePrompt = (options: GenerationOptions, hasModel: boolean): string =>
       const modelDescription = hasModel ? '' : defaultModel;
       base = [style, modelDescription, makeup, exclude].filter(Boolean).join(' ');
   } else { // shoes
-      base = 'Generate an ultra-realistic, stylish, cinematic, high-quality product photograph. Do not include any shopping bags, accessories, or sunglasses unless specifically part of the product. The product, scene, and lighting style must be kept consistent.';
+      const { style, exclude } = SHOES_PROMPT_CONFIG;
+      base = [style, exclude].filter(Boolean).join(' ');
   }
 
-  return `${base} ${sceneText} ${lightingText} The final image must look like a high-resolution photograph taken with a professional camera.`;
+  return `${base} ${sceneText} ${lightingText} The final image must look like a high-resolution photograph taken with a professional camera. ${negativePrompt}`;
 }
 
 const getGenerationPrompt = (basePrompt: string, shot: string, hasModelPart: boolean, useModelFromDesign: boolean): string => {
@@ -319,7 +341,7 @@ This is a new photoshoot. The final image must not resemble the pose or composit
 The new photograph must match the following details precisely.
 ${basePrompt}
 A model should be generated to wear the product. The model's appearance should be consistent with the fashion style.
-The pose and composition of the new photograph must be **strictly and exactly as described here**: ${shot}.`;
+The pose and composition of the new photograph must be **strictly and exactly as described here**: "${shot}".`;
 };
 
 // Main function to generate the product images
