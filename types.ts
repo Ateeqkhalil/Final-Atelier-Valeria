@@ -45,7 +45,7 @@ export interface Photoshoot {
   referenceImageUrls: string[];
   model?: CustomModel;
   generatedImages: (string | null)[];
-  status: 'generating_preview' | 'preview' | 'generating' | 'completed' | 'error';
+  status: 'generating' | 'completed' | 'error';
   error: string | null;
   isBulkDownloading?: boolean;
   isGeneratingMore?: boolean;

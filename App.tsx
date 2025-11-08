@@ -28,7 +28,7 @@ const clothesDefaultOptions = {
     numImages: 4,
     aspectRatio: '9:16',
     useModelFromDesign: false,
-    ambiancePrompt: 'Pristine, pure white background and floor, with professional, bright, and even studio lighting. The lighting must create a clear, realistic reflection of the model and outfit on the white floor (white cyclorama style). The overall environment must feel clean, bright, and ultra-professional.',
+    ambiancePrompt: 'Pristine, pure white background and floor, with professional, bright, and even studio lighting. The lighting must create a clear, realistic reflection of the model and outfit on the white floor (white cyclorama style). The wall should be straight — not curved — maintaining a seamless, studio-quality backdrop. The model must always occupy at least three-quarters of the frame, ensuring a clear, detailed view of the outfit. The overall environment must feel clean, bright, and ultra-professional.',
     lightingStyle: 'bright_airy',
     useShotDirector: false,
     customShots: CLOTHES_PROMPT_CONFIG.steps.join('\n'),
@@ -113,8 +113,7 @@ const App: React.FC = () => {
   
   const handleLogin = (username: string, password: string): void => {
     // In a real-world application, password hashing (e.g., bcrypt) should be used for security.
-    //const correctPassword = 'timtimsim'; // This was previously process.env.LOGIN_PASSWORD which may not be set.
-    const correctPassword = process.env.LOGIN_PASSWORD;
+    const correctPassword = 'timtimsim'; // This was previously process.env.LOGIN_PASSWORD which may not be set.
     if (username.toLowerCase() === 'timtimsim' && password === correctPassword) {
       setIsAuthenticated(true);
       setLoginError('');
@@ -200,7 +199,7 @@ const App: React.FC = () => {
     setGlobalError(null);
   };
 
-  const handleGeneratePreview = useCallback(async () => {
+  const handleGeneratePhotoshoot = useCallback(async () => {
     if (options.referenceImageFiles.length === 0) {
       setGlobalError('Please upload at least one reference image first.');
       return;
@@ -210,7 +209,8 @@ const App: React.FC = () => {
     setGlobalError(null);
 
     const newId = Date.now();
-    const currentOptions = { ...options };
+    const INITIAL_IMAGE_COUNT = 4;
+    const currentOptions = { ...options, numImages: INITIAL_IMAGE_COUNT };
     const currentReferenceUrls = referenceImageUrls;
 
     try {
@@ -227,8 +227,8 @@ const App: React.FC = () => {
         options: currentOptions,
         referenceImageUrls: currentReferenceUrls,
         ...(modelForPhotoshoot && { model: modelForPhotoshoot }),
-        generatedImages: [null],
-        status: 'generating_preview',
+        generatedImages: Array(INITIAL_IMAGE_COUNT).fill(null),
+        status: 'generating',
         error: null,
         productInsights: null,
         shotSuggestions: null,
@@ -236,105 +236,78 @@ const App: React.FC = () => {
       setPhotoshoots(prev => [newPhotoshoot, ...prev]);
 
       const productParts = await Promise.all(currentOptions.referenceImageFiles.map(fileToGeminiPart));
-
-      let allShots: string[] = [];
       const MAX_SHOTS = 8;
-        
-      if (currentOptions.useShotDirector) {
-        if (currentOptions.category === 'clothes') {
-            const defaultClothesShots = CLOTHES_PROMPT_CONFIG.steps;
-            let additionalShots: string[] = [];
-            if (MAX_SHOTS > defaultClothesShots.length) {
-                additionalShots = await generateShotSuggestions(productParts, MAX_SHOTS - defaultClothesShots.length, currentOptions.ambiancePrompt, defaultClothesShots);
-            }
-            allShots = [...defaultClothesShots, ...additionalShots];
-        } else { // shoes
-            allShots = await generateShotSuggestions(productParts, MAX_SHOTS, currentOptions.ambiancePrompt);
-        }
-      } else {
-          const customShots = currentOptions.customShots.split('\n').filter(s => s.trim() !== '');
-          if (customShots.length === 0) {
-              throw new Error("Please provide at least one custom shot description when AI Shot Director is disabled.");
-          }
-          
-          let additionalShots: string[] = [];
-          if (customShots.length < MAX_SHOTS) {
-              additionalShots = await generateShotSuggestions(productParts, MAX_SHOTS - customShots.length, currentOptions.ambiancePrompt, customShots);
-          }
-          allShots = [...customShots, ...additionalShots];
-      }
-
-      const shotsForPreview = allShots.slice(0, 1);
       
-      const [previewResult, insightsResult] = await Promise.allSettled([
-        regenerateImage(currentOptions, productParts, modelForPhotoshoot?.previewImagePart, 0, shotsForPreview),
-        generateProductInsights(productParts)
+      const [insightsResult, shotSuggestionsResult] = await Promise.allSettled([
+        generateProductInsights(productParts),
+        (async () => {
+          let allShots: string[] = [];
+          if (currentOptions.useShotDirector) {
+            if (currentOptions.category === 'clothes') {
+                const defaultClothesShots = CLOTHES_PROMPT_CONFIG.steps;
+                let additionalShots: string[] = [];
+                if (MAX_SHOTS > defaultClothesShots.length) {
+                    additionalShots = await generateShotSuggestions(productParts, MAX_SHOTS - defaultClothesShots.length, currentOptions.ambiancePrompt, defaultClothesShots);
+                }
+                allShots = [...defaultClothesShots, ...additionalShots];
+            } else { // shoes
+                allShots = await generateShotSuggestions(productParts, MAX_SHOTS, currentOptions.ambiancePrompt);
+            }
+          } else {
+              const customShots = currentOptions.customShots.split('\n').filter(s => s.trim() !== '');
+              if (customShots.length === 0) {
+                  throw new Error("Please provide at least one custom shot description when AI Shot Director is disabled.");
+              }
+              let additionalShots: string[] = [];
+              if (customShots.length < MAX_SHOTS) {
+                  additionalShots = await generateShotSuggestions(productParts, MAX_SHOTS - customShots.length, currentOptions.ambiancePrompt, customShots);
+              }
+              allShots = [...customShots, ...additionalShots];
+          }
+          return allShots;
+        })(),
       ]);
 
-      if (previewResult.status === 'rejected') throw previewResult.reason;
-
-      const previewImage = previewResult.value;
       const insights = insightsResult.status === 'fulfilled' ? insightsResult.value : "Could not generate product insights.";
+      if (shotSuggestionsResult.status === 'rejected') throw shotSuggestionsResult.reason;
+      const allShots = shotSuggestionsResult.value;
       
-      setPhotoshoots(prev => prev.map(p => p.id === newId ? { 
-        ...p, 
-        status: 'preview', 
-        generatedImages: [previewImage], 
-        productInsights: insights, 
-        shotSuggestions: allShots 
+      setPhotoshoots(prev => prev.map(p => p.id === newId ? { ...p, productInsights: insights, shotSuggestions: allShots } : p));
+
+      // Generate first image to establish model consistency
+      const firstImage = await regenerateImage(currentOptions, productParts, modelForPhotoshoot?.previewImagePart, 0, allShots);
+      
+      setPhotoshoots(prev => prev.map(p => {
+        if (p.id !== newId) return p;
+        const newImages = [...p.generatedImages];
+        newImages[0] = firstImage;
+        return { ...p, generatedImages: newImages };
+      }));
+      
+      const modelPartFromFirstImage = await dataUrlToGeminiPart(firstImage);
+      const remainingShots = allShots.slice(1, INITIAL_IMAGE_COUNT);
+
+      const remainingImages = await generateProductImages(
+        currentOptions,
+        productParts,
+        remainingShots,
+        modelPartFromFirstImage
+      );
+
+      setPhotoshoots(prev => prev.map(p => p.id === newId ? {
+        ...p,
+        status: 'completed',
+        generatedImages: [firstImage, ...remainingImages].slice(0, INITIAL_IMAGE_COUNT)
       } : p));
 
     } catch (err) {
       console.error(err);
-      const errorMessage = err instanceof Error ? err.message : 'An unknown error occurred during preview generation.';
+      const errorMessage = err instanceof Error ? err.message : 'An unknown error occurred during photoshoot generation.';
       setPhotoshoots(prev => prev.map(p => p.id === newId ? { ...p, status: 'error', error: errorMessage } : p));
     } finally {
       setIsGenerating(false);
     }
   }, [options, referenceImageUrls, selectedModel]);
-
-  const handleGenerateFullSet = useCallback(async (photoshootId: number, finalNumImages: number) => {
-    const photoshoot = photoshoots.find(p => p.id === photoshootId);
-    if (!photoshoot || photoshoot.status !== 'preview' || !photoshoot.generatedImages[0]) return;
-
-    setPhotoshoots(prev => prev.map(p => p.id === photoshootId ? {
-      ...p,
-      status: 'generating',
-      options: { ...p.options, numImages: finalNumImages },
-      generatedImages: [p.generatedImages[0], ...Array(finalNumImages - 1).fill(null)]
-    } : p));
-
-    try {
-      const productParts = await Promise.all(photoshoot.options.referenceImageFiles.map(fileToGeminiPart));
-      const previewImageAsModelPart = await dataUrlToGeminiPart(photoshoot.generatedImages[0]!);
-      const allShots = photoshoot.shotSuggestions || [];
-      const shotsForFullSet = allShots.slice(1, finalNumImages);
-
-      if (shotsForFullSet.length < finalNumImages - 1) {
-          console.warn("Not enough unique shot suggestions for the requested number of images. Poses may repeat.");
-      }
-
-      const newImages = await generateProductImages(
-        { ...photoshoot.options, numImages: finalNumImages },
-        productParts,
-        shotsForFullSet,
-        previewImageAsModelPart
-      );
-
-      setPhotoshoots(prev => prev.map(p => p.id === photoshootId ? {
-        ...p,
-        status: 'completed',
-        generatedImages: [p.generatedImages[0], ...newImages].slice(0, finalNumImages)
-      } : p));
-
-    } catch (err) {
-      console.error("Failed to generate full set:", err);
-      const errorMessage = err instanceof Error ? err.message : 'An unknown error occurred.';
-      setPhotoshoots(prev => prev.map(p => p.id === photoshootId ? {
-        ...p, status: 'error', error: `Failed to generate the full set. ${errorMessage}`
-      } : p));
-    }
-  }, [photoshoots]);
 
   const handleOptionChange = <K extends keyof GenerationOptions>(key: K, value: GenerationOptions[K]) => {
      setOptions(prev => ({ ...prev, [key]: value }));
@@ -353,25 +326,29 @@ const App: React.FC = () => {
     const photoshoot = photoshoots.find(p => p.id === photoshootId);
     if (!photoshoot) return;
 
-    const isRegeneratingPreview = photoshoot.status === 'preview';
-
     setPhotoshoots(prev => prev.map(p => {
         if (p.id !== photoshootId) return p;
         const newImages = p.generatedImages.map((img, i) => i === indexToRegenerate ? null : img);
-        return { ...p, status: isRegeneratingPreview ? 'generating_preview' : p.status, generatedImages: newImages };
+        return { ...p, generatedImages: newImages };
     }));
 
     try {
         const productParts = await Promise.all(photoshoot.options.referenceImageFiles.map(fileToGeminiPart));
         let modelPartForRegen: GeminiPart | undefined;
         
-        if (isRegeneratingPreview) {
-            // For preview, use the selected model or generate from scratch
-             modelPartForRegen = photoshoot.model?.previewImagePart ? 
-                await dataUrlToGeminiPart(photoshoot.model.previewImageUrl) : undefined;
+        if (indexToRegenerate === 0) {
+            // Regenerating the first image, which sets the model for the rest.
+            // Use the originally selected custom model, if any.
+            modelPartForRegen = photoshoot.model?.previewImagePart ? 
+               await dataUrlToGeminiPart(photoshoot.model.previewImageUrl) : undefined;
         } else {
-            // For subsequent images, always use the first image as the model reference for consistency
-            modelPartForRegen = photoshoot.generatedImages[0] ? await dataUrlToGeminiPart(photoshoot.generatedImages[0]) : undefined;
+            // Regenerating subsequent images. Use the first image as the model for consistency.
+            if (!photoshoot.generatedImages[0]) {
+                console.error("Cannot regenerate image because the primary model image (the first one) is missing.");
+                modelPartForRegen = undefined;
+            } else {
+               modelPartForRegen = await dataUrlToGeminiPart(photoshoot.generatedImages[0]);
+            }
         }
 
         const shotsToUse = photoshoot.shotSuggestions || [];
@@ -380,17 +357,17 @@ const App: React.FC = () => {
         setPhotoshoots(prev => prev.map(p => {
             if (p.id !== photoshootId) return p;
             const newImages = p.generatedImages.map((img, i) => i === indexToRegenerate ? newImage : img);
-            return { ...p, status: isRegeneratingPreview ? 'preview' : p.status, generatedImages: newImages };
+            return { ...p, generatedImages: newImages };
         }));
 
     } catch (err) {
         console.error(err);
         const errorMessage = `Failed to regenerate image ${indexToRegenerate + 1}.`;
+        const originalImage = photoshoot.generatedImages[indexToRegenerate];
         setPhotoshoots(prev => prev.map(p => {
             if (p.id !== photoshootId) return p;
-            const originalImage = photoshoot.generatedImages[indexToRegenerate]; // This will be null, but what if we want to revert?
             const newImages = p.generatedImages.map((img, i) => i === indexToRegenerate ? originalImage : img); // Revert to skeleton
-            return { ...p, status: isRegeneratingPreview ? 'preview' : p.status, error: errorMessage, generatedImages: newImages };
+            return { ...p, error: errorMessage, generatedImages: newImages };
         }));
     }
   }, [photoshoots]);
@@ -521,7 +498,7 @@ const App: React.FC = () => {
     }
   };
 
-  const generateButtonText = '5. Generate Preview';
+  const generateButtonText = '5. Generate Photoshoot';
 
   if (!isAuthenticated) {
     return <LoginScreen onLogin={handleLogin} error={loginError} />;
@@ -581,9 +558,9 @@ const App: React.FC = () => {
               </div>
 
               <div className="sticky top-28 space-y-2">
-                  <button onClick={handleGeneratePreview} disabled={options.referenceImageFiles.length === 0 || isGenerating} className="w-full bg-gray-800 text-white font-bold py-4 px-6 rounded-xl shadow-md hover:bg-gray-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-all duration-300 ease-in-out transform hover:scale-105 flex items-center justify-center space-x-2">
+                  <button onClick={handleGeneratePhotoshoot} disabled={options.referenceImageFiles.length === 0 || isGenerating} className="w-full bg-gray-800 text-white font-bold py-4 px-6 rounded-xl shadow-md hover:bg-gray-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-all duration-300 ease-in-out transform hover:scale-105 flex items-center justify-center space-x-2">
                       {isGenerating && (<svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>)}
-                      <span>{isGenerating ? 'Generating Preview...' : generateButtonText}</span>
+                      <span>{isGenerating ? 'Generating Photoshoot...' : generateButtonText}</span>
                   </button>
                   {photoshoots.length > 0 && (
                       <button onClick={handleClearAll} className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 bg-gray-200/80 rounded-lg hover:bg-gray-300/80 transition-colors">
@@ -602,7 +579,7 @@ const App: React.FC = () => {
                   </div>
                 )}
                 {photoshoots.map(photoshoot => (
-                    <PhotoshootCard key={photoshoot.id} photoshoot={photoshoot} onRegenerate={handleRegenerateImage} onDownloadImage={handleDownloadImage} onBulkDownload={handleBulkDownload} onDelete={handleDeletePhotoshoot} onEdit={handleOpenEditModal} onGenerateMore={handleGenerateMore} onGenerateFullSet={handleGenerateFullSet} />
+                    <PhotoshootCard key={photoshoot.id} photoshoot={photoshoot} onRegenerate={handleRegenerateImage} onDownloadImage={handleDownloadImage} onBulkDownload={handleBulkDownload} onDelete={handleDeletePhotoshoot} onEdit={handleOpenEditModal} onGenerateMore={handleGenerateMore} />
                 ))}
             </div>
           </div>

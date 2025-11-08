@@ -1,6 +1,3 @@
-
-
-
 import { GoogleGenAI, Modality, Type } from "@google/genai";
 import { GenerationOptions, GeminiPart } from '../types';
 
@@ -41,27 +38,100 @@ export const dataUrlToGeminiPart = async (dataUrl: string): Promise<GeminiPart> 
 
 
 // Centralized API call logic for image generation
-const callImageGenerationApi = async (parts: (GeminiPart | { text: string })[]): Promise<string> => {
+const callImageGenerationApi = async (parts: (GeminiPart | { text: string })[], aspectRatio?: string): Promise<string> => {
     const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
     
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash-image',
-      contents: { parts: parts },
-      config: {
-        responseModalities: [Modality.IMAGE],
-      },
-    });
+    try {
+        const config: any = {
+            responseModalities: [Modality.IMAGE],
+        };
 
-    const imagePart = response.candidates?.[0]?.content?.parts?.[0];
-    if (imagePart?.inlineData?.data) {
-      const mimeType = imagePart.inlineData.mimeType || 'image/png';
-      return `data:${mimeType};base64,${imagePart.inlineData.data}`;
+        if (aspectRatio) {
+            config.imageConfig = {
+                aspectRatio: aspectRatio,
+            };
+        }
+        
+        const response = await ai.models.generateContent({
+          model: 'gemini-2.5-flash-image',
+          contents: { parts: parts },
+          config: config,
+        });
+
+        // Check for safety blocks or other issues that result in no candidates
+        if (!response.candidates || response.candidates.length === 0) {
+            if (response.promptFeedback?.blockReason) {
+                const reason = response.promptFeedback.blockReason.replace(/_/g, ' ').toLowerCase();
+                throw new Error(`Request blocked due to safety concerns: ${reason}. Please modify your prompts or images.`);
+            }
+            console.error("API returned no candidates without a clear reason:", JSON.stringify(response, null, 2));
+            throw new Error('The API returned no images. This may be due to a safety policy. Please try a different prompt or image.');
+        }
+
+        const candidate = response.candidates[0];
+
+        // Check if generation finished for a reason other than 'STOP'
+        if (candidate.finishReason && candidate.finishReason !== 'STOP') {
+            // Prefer the specific message from the API if available
+            if (candidate.finishMessage) {
+                throw new Error(candidate.finishMessage);
+            }
+
+            // Otherwise, provide a clearer explanation based on the finish reason
+            let reasonText = '';
+            // FIX: Cast candidate.finishReason to string to handle potential new enum values from the API not present in the type definitions.
+            switch (candidate.finishReason as string) {
+                case 'SAFETY':
+                    reasonText = 'Image generation was blocked for safety reasons.';
+                    if (response.promptFeedback?.blockReason) {
+                        const blockReason = response.promptFeedback.blockReason.replace(/_/g, ' ').toLowerCase();
+                        reasonText += ` Specific reason: ${blockReason}.`;
+                    }
+                    reasonText += ' Please adjust your prompt or images.';
+                    break;
+                case 'RECITATION':
+                    reasonText = 'Image generation was stopped to avoid reciting copyrighted material.';
+                    break;
+                // The 'IMAGE_OTHER' reason indicates a miscellaneous failure in image generation.
+                // We handle it the same as 'OTHER' to provide a generic but user-friendly message.
+                case 'IMAGE_OTHER':
+                case 'OTHER':
+                    reasonText = 'Image generation failed due to an unexpected issue. Please try again with a different prompt or image.';
+                    break;
+                default:
+                    // For MAX_TOKENS or any other reason
+                    reasonText = `Image generation stopped. Reason: ${candidate.finishReason.replace(/_/g, ' ').toLowerCase()}.`;
+                    break;
+            }
+            throw new Error(reasonText);
+        }
+
+        const imagePart = candidate.content?.parts?.[0];
+        if (imagePart?.inlineData?.data) {
+          const mimeType = imagePart.inlineData.mimeType || 'image/png';
+          return `data:${mimeType};base64,${imagePart.inlineData.data}`;
+        }
+        
+        // If we get here, the response format is valid but doesn't contain image data as expected
+        console.error("Invalid API response format received:", JSON.stringify(response, null, 2));
+        throw new Error('Failed to generate image or API response format is invalid.');
+    } catch(err) {
+        console.error("Error calling Gemini API:", err);
+
+        if (err instanceof Error) {
+            // Re-throw with the original error message to show the full API response.
+            // The logic to parse and shorten JSON error messages has been removed
+            // to provide more detailed feedback to the user as requested.
+            throw new Error(err.message);
+        }
+        
+        // Fallback for non-Error objects being thrown
+        throw new Error('An unknown error occurred during the API call.');
     }
-    throw new Error('Failed to generate image or API response format is invalid.');
 };
 
 export const CLOTHES_PROMPT_CONFIG = {
-  style: "portrait orientation. Ultra-realistic, highest possible photographic detail, indistinguishable from a genuine high-end fashion photograph (tactile skin texture, lifelike fabric depth, and fidelity). The outfit shown in the reference image must be used exactly as shown, with no alterations to clothing, fabrics, or styling.",
+  style: "Ultra-realistic, highest possible photographic detail, indistinguishable from a genuine high-end fashion photograph (tactile skin texture, lifelike fabric depth, and fidelity). The outfit shown in the reference image must be used exactly as shown, with no alterations to clothing, fabrics, or styling.",
   defaultModel: "The model is an adult with a Mediterranean–Middle Eastern appearance, tall and slim, with an elegant, balanced figure and defined facial features — a camera-ready, attractive look.",
   makeup: "Professional makeup with a natural finish (no eyeshadow), defined brows, clean liner and mascara, and soft natural lips.",
   exclude: "Exclude all accessories, shopping bags, or sunglasses.",
@@ -81,7 +151,7 @@ export const generateModelPreview = async (prompt: string): Promise<{ imageUrl: 
 
   const fullPrompt = `A full-body, ultra-realistic, stylish, cinematic, high-quality fashion portrait of a model. Model details: ${prompt}. The model should be standing in a neutral pose, looking directly at the camera. They are wearing simple, plain, form-fitting grey shorts and a tank top, which will be replaced later in the final image. The background is a professional studio with a plain off-white wall. The lighting is soft and even. The final image should look like a high-resolution photograph taken with a professional camera.`;
 
-  const imageUrl = await callImageGenerationApi([{ text: fullPrompt }]);
+  const imageUrl = await callImageGenerationApi([{ text: fullPrompt }], '9:16');
   const blob = await (await fetch(imageUrl)).blob();
   const imagePart = await fileToGeminiPart(new File([blob], "model_preview.png", { type: blob.type }));
 
@@ -212,16 +282,22 @@ const getBasePrompt = (options: GenerationOptions, hasModel: boolean): string =>
 
 const getGenerationPrompt = (basePrompt: string, shot: string, hasModelPart: boolean, useModelFromDesign: boolean): string => {
     if (hasModelPart) {
-        return `Your task is to create a new photograph by combining a model reference with a product reference.
-- The **first image** provided is the MODEL reference. You **must** use this person's exact face, hair, and body type for the new image.
-- The **next image(s)** are the PRODUCT reference. You **must** use the clothing/outfit from these images.
-- **CRITICAL**: The final generated person MUST look like the person in the MODEL image, NOT the person from the PRODUCT image. Ignore the person in the product image completely.
+        return `You are a virtual photoshoot director. Your task is to generate a new image based on a model image and a product image.
 
-**Instructions for the new photograph:**
-1.  **Pose & Composition**: The pose must be strictly and exactly as described here: "${shot}".
-2.  **Overall Style**: The overall style, scene, and lighting of the new photograph must adhere to these details: ${basePrompt}.
+**INPUTS:**
+- The **first image** is the **MODEL**. It shows the person you must use.
+- The **subsequent image(s)** are the **PRODUCT**. They show the outfit.
 
-This is a new photoshoot. Do not copy the pose or composition of any input images.`;
+**CRITICAL INSTRUCTIONS:**
+1.  **MODEL TRANSFER:** You MUST take the person from the MODEL image (including their face, hair, body, and all features) and place them in the new image.
+2.  **OUTFIT TRANSFER:** You MUST dress this person in the complete outfit from the PRODUCT image.
+3.  **IGNORE ORIGINAL PERSON:** The person wearing the clothes in the PRODUCT image is only a mannequin. You MUST completely IGNORE and REPLACE them with the person from the MODEL image. Do not blend their features.
+
+**OUTPUT IMAGE SPECIFICATIONS:**
+- **Pose:** The model must be in this specific pose: "${shot}".
+- **Scene & Style:** The new image's environment, lighting, and photographic style must strictly adhere to the following description: ${basePrompt}.
+
+This is a new photoshoot. Create a completely new, photorealistic image. Do not copy the pose, background, or lighting from the input images.`;
     } 
     
     if (useModelFromDesign) {
@@ -265,7 +341,7 @@ export const generateProductImages = async (options: GenerationOptions, productP
     const prompt = getGenerationPrompt(basePrompt, shot, !!modelPart, options.useModelFromDesign);
 
     apiParts.push({ text: prompt });
-    generationPromises.push(callImageGenerationApi(apiParts));
+    generationPromises.push(callImageGenerationApi(apiParts, options.aspectRatio));
   }
 
   return Promise.all(generationPromises);
@@ -288,5 +364,5 @@ export const regenerateImage = async (options: GenerationOptions, productParts: 
     const prompt = getGenerationPrompt(basePrompt, shot, !!modelPart, options.useModelFromDesign);
     
     apiParts.push({ text: prompt });
-    return callImageGenerationApi(apiParts);
+    return callImageGenerationApi(apiParts, options.aspectRatio);
 }

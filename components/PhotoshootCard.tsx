@@ -1,7 +1,7 @@
 
 
 
-import React, { useState } from 'react';
+import React from 'react';
 import { Photoshoot } from '../types';
 import { ImageGrid } from './ImageGrid';
 import { ErrorMessage } from './ErrorMessage';
@@ -22,7 +22,6 @@ interface PhotoshootCardProps {
   onDelete: (photoshootId: number) => void;
   onEdit: (photoshootId: number, imageIndex: number, imageUrl: string) => void;
   onGenerateMore: (photoshootId: number) => void;
-  onGenerateFullSet: (photoshootId: number, numImages: number) => void;
 }
 
 export const PhotoshootCard: React.FC<PhotoshootCardProps> = ({ 
@@ -33,29 +32,18 @@ export const PhotoshootCard: React.FC<PhotoshootCardProps> = ({
     onDelete,
     onEdit,
     onGenerateMore,
-    onGenerateFullSet,
 }) => {
   const { id, options, referenceImageUrls, generatedImages, status, error, isBulkDownloading, isGeneratingMore, model, productInsights, shotSuggestions } = photoshoot;
-  const [numImagesForSet, setNumImagesForSet] = useState(4);
 
   const completedImagesCount = generatedImages.filter(img => img !== null).length;
   const totalSlots = generatedImages.length;
   
   const showGenerateMore = status === 'completed' && completedImagesCount < 8;
   
-  const isGeneratingAnything = status === 'generating' || status === 'generating_preview' || isGeneratingMore;
+  const isGeneratingAnything = status === 'generating' || isGeneratingMore;
 
-  const handleGenerateSetClick = () => {
-    onGenerateFullSet(id, numImagesForSet);
-  };
-  
-  const handleRegeneratePreview = () => {
-    onRegenerate(id, 0);
-  }
-
-  const isLoadingGrid = status === 'generating_preview' || (status === 'generating' && completedImagesCount === 0);
-  const imagesForGrid = status === 'preview' ? generatedImages.slice(0, 1) : generatedImages;
-  const numToLoad = status === 'generating_preview' ? 1 : totalSlots;
+  const isLoadingGrid = status === 'generating' && completedImagesCount === 0;
+  const numToLoad = totalSlots;
   
   const showAiCards = status !== 'completed' || productInsights || (options.useShotDirector && shotSuggestions);
 
@@ -137,7 +125,7 @@ export const PhotoshootCard: React.FC<PhotoshootCardProps> = ({
             
             <div>
                 <ImageGrid 
-                    images={imagesForGrid}
+                    images={generatedImages}
                     isLoading={isLoadingGrid}
                     numImagesToLoad={numToLoad}
                     aspectRatio={options.aspectRatio}
@@ -147,41 +135,6 @@ export const PhotoshootCard: React.FC<PhotoshootCardProps> = ({
                 />
             </div>
         </div>
-         {status === 'preview' && (
-             <div className="border-t-2 border-dashed border-gray-300 mt-6 pt-5">
-                <div className="text-center mb-4">
-                    <h4 className="text-md font-semibold text-gray-800">Step 2: Complete Your Photoshoot</h4>
-                    <p className="text-sm text-gray-600">Like the preview? Choose the total images needed and generate the full set.</p>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-                    <div className="relative">
-                        <label htmlFor={`numImages-${id}`} className="block text-sm font-medium text-gray-700 mb-2 text-left">
-                          Total number of images
-                        </label>
-                        <select
-                            id={`numImages-${id}`}
-                            value={numImagesForSet}
-                            onChange={(e) => setNumImagesForSet(Number(e.target.value))}
-                            className="appearance-none w-full pl-4 pr-10 py-3 bg-gray-50 hover:bg-gray-100 text-gray-900 border border-gray-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500 sm:text-sm rounded-xl transition-colors duration-200 cursor-pointer"
-                        >
-                            {IMAGE_COUNTS.map(count => <option key={count} value={count}>{count}</option>)}
-                        </select>
-                         <div className="pointer-events-none absolute bottom-3 right-0 flex items-center pr-4">
-                            <ChevronDownIcon className="h-5 w-5 text-gray-400" />
-                        </div>
-                    </div>
-                    <div className="flex flex-col-reverse sm:flex-row gap-3">
-                        <button onClick={handleRegeneratePreview} className="w-full flex items-center justify-center gap-2 px-3 py-3 text-sm font-medium text-gray-700 bg-gray-200/80 rounded-lg hover:bg-gray-300/80 transition-colors">
-                           <RegenerateIcon className="w-5 h-5"/>
-                           Regenerate Preview
-                        </button>
-                        <button onClick={handleGenerateSetClick} className="w-full bg-gray-800 text-white font-bold py-3 px-4 rounded-xl shadow-md hover:bg-gray-700 transition-colors">
-                           Generate Full Set
-                        </button>
-                    </div>
-                </div>
-             </div>
-         )}
     </div>
   );
 };
