@@ -1,10 +1,10 @@
 
 
-
-import React from 'react';
+import React, { useState } from 'react';
 import { AspectRatio, GenerationOptions, Option } from '../types';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { SparklesIcon } from './icons/SparklesIcon';
+import { PromptIcon } from './icons/PromptIcon';
 
 interface AmbiancePreset {
     name: string;
@@ -20,6 +20,8 @@ interface OptionsSelectorProps {
   lightingStyles: Option[];
   aiAmbiancePresets: AmbiancePreset[];
   isGeneratingAmbiance: boolean;
+  finalPrompt: string;
+  onFinalPromptChange: (prompt: string) => void;
 }
 
 export const OptionsSelector: React.FC<OptionsSelectorProps> = ({
@@ -31,7 +33,10 @@ export const OptionsSelector: React.FC<OptionsSelectorProps> = ({
   lightingStyles,
   aiAmbiancePresets,
   isGeneratingAmbiance,
+  finalPrompt,
+  onFinalPromptChange,
 }) => {
+  const [isPromptVisible, setPromptVisible] = useState(false);
   const selectClasses = "appearance-none w-full pl-4 pr-10 py-3 bg-gray-50 hover:bg-gray-100 text-gray-900 border border-gray-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500 sm:text-sm rounded-xl transition-colors duration-200 cursor-pointer";
   const textareaClasses = "w-full pl-4 pr-4 py-3 bg-gray-50 text-gray-900 border border-gray-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500 sm:text-sm rounded-xl transition-colors duration-200";
 
@@ -167,6 +172,37 @@ export const OptionsSelector: React.FC<OptionsSelectorProps> = ({
             )}
           </div>
         </div>
+        <div className="bg-gray-50/70 border border-gray-200 rounded-xl">
+            <button
+            onClick={() => setPromptVisible(!isPromptVisible)}
+            className="w-full flex justify-between items-center p-4"
+            aria-expanded={isPromptVisible}
+            aria-controls="final-prompt-content"
+            >
+            <div className="flex items-center gap-2">
+                <PromptIcon className="w-6 h-6 text-gray-700" />
+                <h3 className="text-lg font-semibold text-gray-800">Review & Edit Final Prompt</h3>
+            </div>
+            <ChevronDownIcon
+                className={`w-5 h-5 text-gray-500 transition-transform duration-300 ${isPromptVisible ? 'rotate-180' : ''}`}
+            />
+            </button>
+            <div
+            id="final-prompt-content"
+            className={`transition-all duration-500 ease-in-out overflow-hidden ${isPromptVisible ? 'max-h-[1000px] opacity-100' : 'max-h-0 opacity-0'}`}
+            >
+            <div className="px-4 pb-4">
+                <p className="text-xs text-gray-500 mb-2">This is the complete prompt for the <strong>first image</strong>. You can edit it to fine-tune the result. Subsequent images will follow the shot list with the same base style.</p>
+                <textarea
+                    value={finalPrompt}
+                    onChange={(e) => onFinalPromptChange(e.target.value)}
+                    rows={12}
+                    className={textareaClasses}
+                    placeholder="Prompt will be generated here based on your selections..."
+                />
+            </div>
+            </div>
+      </div>
     </div>
   );
 };

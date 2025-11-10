@@ -1,11 +1,11 @@
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { Header } from './components/Header';
 import { ImageUploader } from './components/ImageUploader';
 import { OptionsSelector } from './components/OptionsSelector';
 import { ErrorMessage } from './components/ErrorMessage';
 import { PhotoshootCard } from './components/PhotoshootCard';
-import { generateProductImages, regenerateImage, fileToGeminiPart, generateModelPreview, dataUrlToGeminiPart, generateProductInsights, editImage, generateShotSuggestions, generateAmbianceSuggestions, CLOTHES_PROMPT_CONFIG, SHOES_PROMPT_CONFIG } from './services/geminiService';
+import { generateProductImages, regenerateImage, fileToGeminiPart, generateModelPreview, dataUrlToGeminiPart, generateProductInsights, editImage, generateShotSuggestions, generateAmbianceSuggestions, CLOTHES_PROMPT_CONFIG, SHOES_PROMPT_CONFIG, getBasePrompt, getGenerationPrompt } from './services/geminiService';
 import { GenerationOptions, Photoshoot, CustomModel, GeminiPart } from './types';
 import { IMAGE_COUNTS, ASPECT_RATIOS, AMBIANCE_PRESETS, LIGHTING_STYLES } from './constants';
 import { RefreshIcon } from './components/icons/RefreshIcon';
@@ -15,6 +15,8 @@ import { CreateModelModal } from './components/modals/CreateModelModal';
 import { AccessorizeModal } from './components/modals/AccessorizeModal';
 import { CategorySelector } from './components/CategorySelector';
 import { LoginScreen } from './components/LoginScreen';
+import { StopIcon } from './components/icons/StopIcon';
+
 
 declare const JSZip: any;
 
@@ -58,6 +60,10 @@ const App: React.FC = () => {
 
   const [aiAmbiancePresets, setAiAmbiancePresets] = useState<{name: string, prompt: string}[]>([]);
   const [isGeneratingAmbiance, setIsGeneratingAmbiance] = useState<boolean>(false);
+  
+  const [finalPrompt, setFinalPrompt] = useState<string>('');
+  
+  const generationAbortController = useRef<AbortController | null>(null);
 
   useEffect(() => {
     try {
@@ -110,6 +116,31 @@ const App: React.FC = () => {
 
     generateAmbiance();
   }, [options.referenceImageFiles, options.useShotDirector, options.category]);
+
+  useEffect(() => {
+    const generatePreviewPrompt = () => {
+        if (options.referenceImageFiles.length === 0) {
+            setFinalPrompt('');
+            return;
+        }
+
+        let firstShot = '';
+        if (options.useShotDirector) {
+            firstShot = options.category === 'clothes' 
+                ? CLOTHES_PROMPT_CONFIG.steps[0] 
+                : SHOES_PROMPT_CONFIG.steps[0];
+        } else {
+            firstShot = options.customShots.split('\n').filter(s => s.trim() !== '')[0] || 'A standard product shot.';
+        }
+
+        const hasModel = !!selectedModel || options.useModelFromDesign;
+        const basePrompt = getBasePrompt(options, hasModel);
+        const fullPrompt = getGenerationPrompt(basePrompt, firstShot, !!selectedModel, options.useModelFromDesign);
+        setFinalPrompt(fullPrompt);
+    };
+
+    generatePreviewPrompt();
+  }, [options, selectedModel]);
   
   const handleLogin = (username: string, password: string): void => {
     // In a real-world application, password hashing (e.g., bcrypt) should be used for security.
@@ -199,16 +230,26 @@ const App: React.FC = () => {
     setGlobalError(null);
   };
 
+  const handleStopGeneration = () => {
+    if (generationAbortController.current) {
+        generationAbortController.current.abort();
+    }
+  };
+
   const handleGeneratePhotoshoot = useCallback(async () => {
     if (options.referenceImageFiles.length === 0) {
       setGlobalError('Please upload at least one reference image first.');
       return;
     }
+    if (isGenerating) return;
+
+    const newId = Date.now();
+    generationAbortController.current = new AbortController();
+    const signal = generationAbortController.current.signal;
 
     setIsGenerating(true);
     setGlobalError(null);
 
-    const newId = Date.now();
     const INITIAL_IMAGE_COUNT = 4;
     const currentOptions = { ...options, numImages: INITIAL_IMAGE_COUNT };
     const currentReferenceUrls = referenceImageUrls;
@@ -235,7 +276,10 @@ const App: React.FC = () => {
       };
       setPhotoshoots(prev => [newPhotoshoot, ...prev]);
 
+      if (signal.aborted) throw new DOMException('Generation cancelled by user.', 'AbortError');
       const productParts = await Promise.all(currentOptions.referenceImageFiles.map(fileToGeminiPart));
+      if (signal.aborted) throw new DOMException('Generation cancelled by user.', 'AbortError');
+      
       const MAX_SHOTS = 8;
       
       const [insightsResult, shotSuggestionsResult] = await Promise.allSettled([
@@ -273,6 +317,8 @@ const App: React.FC = () => {
         })(),
       ]);
 
+      if (signal.aborted) throw new DOMException('Generation cancelled by user.', 'AbortError');
+
       const insights = insightsResult.status === 'fulfilled' ? insightsResult.value : "Could not generate product insights.";
       if (shotSuggestionsResult.status === 'rejected') throw shotSuggestionsResult.reason;
       const allShots = shotSuggestionsResult.value;
@@ -280,7 +326,8 @@ const App: React.FC = () => {
       setPhotoshoots(prev => prev.map(p => p.id === newId ? { ...p, productInsights: insights, shotSuggestions: allShots } : p));
 
       // Generate first image to establish model consistency
-      const firstImage = await regenerateImage(currentOptions, productParts, modelForPhotoshoot?.previewImagePart, 0, allShots);
+      const firstImage = await regenerateImage(currentOptions, productParts, modelForPhotoshoot?.previewImagePart, 0, allShots, finalPrompt);
+      if (signal.aborted) throw new DOMException('Generation cancelled by user.', 'AbortError');
       
       setPhotoshoots(prev => prev.map(p => {
         if (p.id !== newId) return p;
@@ -290,6 +337,7 @@ const App: React.FC = () => {
       }));
       
       const modelPartFromFirstImage = await dataUrlToGeminiPart(firstImage);
+      if (signal.aborted) throw new DOMException('Generation cancelled by user.', 'AbortError');
       const remainingShots = allShots.slice(1, INITIAL_IMAGE_COUNT);
 
       const remainingImages = await generateProductImages(
@@ -299,6 +347,8 @@ const App: React.FC = () => {
         modelPartFromFirstImage
       );
 
+      if (signal.aborted) throw new DOMException('Generation cancelled by user.', 'AbortError');
+
       setPhotoshoots(prev => prev.map(p => p.id === newId ? {
         ...p,
         status: 'completed',
@@ -307,12 +357,18 @@ const App: React.FC = () => {
 
     } catch (err) {
       console.error(err);
-      const errorMessage = err instanceof Error ? err.message : 'An unknown error occurred during photoshoot generation.';
-      setPhotoshoots(prev => prev.map(p => p.id === newId ? { ...p, status: 'error', error: errorMessage } : p));
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        console.log('Photoshoot generation cancelled.');
+        setPhotoshoots(prev => prev.filter(p => p.id !== newId));
+      } else {
+        const errorMessage = err instanceof Error ? err.message : 'An unknown error occurred during photoshoot generation.';
+        setPhotoshoots(prev => prev.map(p => p.id === newId ? { ...p, status: 'error', error: errorMessage } : p));
+      }
     } finally {
       setIsGenerating(false);
+      generationAbortController.current = null;
     }
-  }, [options, referenceImageUrls, selectedModel]);
+  }, [options, referenceImageUrls, selectedModel, isGenerating, finalPrompt]);
 
   const handleOptionChange = <K extends keyof GenerationOptions>(key: K, value: GenerationOptions[K]) => {
      setOptions(prev => ({ ...prev, [key]: value }));
@@ -559,20 +615,37 @@ const App: React.FC = () => {
 
               <div className="bg-white/80 backdrop-blur-sm p-6 rounded-2xl shadow-lg border border-gray-200">
                   <h2 className="text-xl font-semibold text-gray-700 mb-4">4. Photoshoot Details</h2>
-                  <OptionsSelector options={options} setOption={handleOptionChange} imageCounts={IMAGE_COUNTS} aspectRatios={ASPECT_RATIOS} ambiancePresets={AMBIANCE_PRESETS} lightingStyles={LIGHTING_STYLES} aiAmbiancePresets={aiAmbiancePresets} isGeneratingAmbiance={isGeneratingAmbiance}/>
+                  <OptionsSelector 
+                    options={options} 
+                    setOption={handleOptionChange} 
+                    imageCounts={IMAGE_COUNTS} 
+                    aspectRatios={ASPECT_RATIOS} 
+                    ambiancePresets={AMBIANCE_PRESETS} 
+                    lightingStyles={LIGHTING_STYLES} 
+                    aiAmbiancePresets={aiAmbiancePresets} 
+                    isGeneratingAmbiance={isGeneratingAmbiance}
+                    finalPrompt={finalPrompt}
+                    onFinalPromptChange={setFinalPrompt}
+                  />
               </div>
 
               <div className="sticky top-28 space-y-2">
-                  <button onClick={handleGeneratePhotoshoot} disabled={options.referenceImageFiles.length === 0 || isGenerating} className="w-full bg-gray-800 text-white font-bold py-4 px-6 rounded-xl shadow-md hover:bg-gray-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-all duration-300 ease-in-out transform hover:scale-105 flex items-center justify-center space-x-2">
-                      {isGenerating && (<svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>)}
-                      <span>{isGenerating ? 'Generating Photoshoot...' : generateButtonText}</span>
-                  </button>
-                  {photoshoots.length > 0 && (
-                      <button onClick={handleClearAll} className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 bg-gray-200/80 rounded-lg hover:bg-gray-300/80 transition-colors">
-                          <RefreshIcon className="w-5 h-5" />
-                          <span>Clear All</span>
-                      </button>
-                  )}
+                {isGenerating ? (
+                    <button onClick={handleStopGeneration} className="w-full bg-red-600 text-white font-bold py-4 px-6 rounded-xl shadow-md hover:bg-red-700 transition-all duration-300 ease-in-out transform hover:scale-105 flex items-center justify-center space-x-2">
+                        <StopIcon className="h-5 w-5" />
+                        <span>Stop Generation</span>
+                    </button>
+                ) : (
+                    <button onClick={handleGeneratePhotoshoot} disabled={options.referenceImageFiles.length === 0} className="w-full bg-gray-800 text-white font-bold py-4 px-6 rounded-xl shadow-md hover:bg-gray-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-all duration-300 ease-in-out transform hover:scale-105 flex items-center justify-center space-x-2">
+                        <span>{generateButtonText}</span>
+                    </button>
+                )}
+                {photoshoots.length > 0 && (
+                    <button onClick={handleClearAll} className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 bg-gray-200/80 rounded-lg hover:bg-gray-300/80 transition-colors">
+                        <RefreshIcon className="w-5 h-5" />
+                        <span>Clear All</span>
+                    </button>
+                )}
               </div>
             </div>
             <div className="lg:col-span-2 space-y-8">
