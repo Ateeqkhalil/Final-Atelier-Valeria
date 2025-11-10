@@ -5,7 +5,7 @@ import { ImageUploader } from './components/ImageUploader';
 import { OptionsSelector } from './components/OptionsSelector';
 import { ErrorMessage } from './components/ErrorMessage';
 import { PhotoshootCard } from './components/PhotoshootCard';
-import { generateProductImages, regenerateImage, fileToGeminiPart, generateModelPreview, dataUrlToGeminiPart, generateProductInsights, editImage, generateShotSuggestions, generateAmbianceSuggestions, CLOTHES_PROMPT_CONFIG } from './services/geminiService';
+import { generateProductImages, regenerateImage, fileToGeminiPart, generateModelPreview, dataUrlToGeminiPart, generateProductInsights, editImage, generateShotSuggestions, generateAmbianceSuggestions, CLOTHES_PROMPT_CONFIG, SHOES_PROMPT_CONFIG } from './services/geminiService';
 import { GenerationOptions, Photoshoot, CustomModel, GeminiPart } from './types';
 import { IMAGE_COUNTS, ASPECT_RATIOS, AMBIANCE_PRESETS, LIGHTING_STYLES } from './constants';
 import { RefreshIcon } from './components/icons/RefreshIcon';
@@ -28,7 +28,7 @@ const clothesDefaultOptions = {
     numImages: 4,
     aspectRatio: '9:16',
     useModelFromDesign: false,
-    ambiancePrompt: 'Pristine, pure white background and floor, with professional, bright, and even studio lighting. The lighting must create a clear, realistic reflection of the model and outfit on the white floor (white cyclorama style). The wall should be straight — not curved — maintaining a seamless, studio-quality backdrop. The model must always occupy at least three-quarters of the frame, ensuring a clear, detailed view of the outfit. The overall environment must feel clean, bright, and ultra-professional.',
+    ambiancePrompt: 'A professional studio with a plain off-white wall.',
     lightingStyle: 'bright_airy',
     useShotDirector: false,
     customShots: CLOTHES_PROMPT_CONFIG.steps.join('\n'),
@@ -166,7 +166,7 @@ const App: React.FC = () => {
             ambiancePrompt: 'A professional studio with a plain off-white wall.',
             lightingStyle: 'dark_evening',
             useShotDirector: true,
-            customShots: '',
+            customShots: SHOES_PROMPT_CONFIG.steps.join('\n'),
         })
     }));
   };
@@ -251,7 +251,12 @@ const App: React.FC = () => {
                 }
                 allShots = [...defaultClothesShots, ...additionalShots];
             } else { // shoes
-                allShots = await generateShotSuggestions(productParts, MAX_SHOTS, currentOptions.ambiancePrompt);
+                const defaultShoesShots = SHOES_PROMPT_CONFIG.steps;
+                let additionalShots: string[] = [];
+                if (MAX_SHOTS > defaultShoesShots.length) {
+                    additionalShots = await generateShotSuggestions(productParts, MAX_SHOTS - defaultShoesShots.length, currentOptions.ambiancePrompt, defaultShoesShots);
+                }
+                allShots = [...defaultShoesShots, ...additionalShots];
             }
           } else {
               const customShots = currentOptions.customShots.split('\n').filter(s => s.trim() !== '');
