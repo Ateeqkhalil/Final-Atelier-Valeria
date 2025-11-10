@@ -21,6 +21,7 @@ export const ASPECT_RATIOS: AspectRatio[] = [
 
 export const AMBIANCE_PRESETS = [
     { name: "Studio", prompt: "A professional studio with a plain off-white wall." },
+    { name: "White Cyclorama", prompt: "Pristine, pure white background and floor, with professional, bright, and even studio lighting. The lighting must create a clear, realistic reflection of the model and outfit on the white floor (white cyclorama style). The wall should be straight — not curved — maintaining a seamless, studio-quality backdrop. The model must always occupy at least three-quarters of the frame, ensuring a clear, detailed view of the outfit. The overall environment must feel clean, bright, and ultra-professional." },
     { name: "Paris Cafe", prompt: "A bustling Parisian street cafe during a gentle rain." },
     { name: "Zen Garden", prompt: "A serene, minimalist Japanese garden with soft morning light." },
     { name: "Sailboat", prompt: "On the deck of a sailboat at sunset, with the ocean in the background." },
