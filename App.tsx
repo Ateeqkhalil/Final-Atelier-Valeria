@@ -377,7 +377,7 @@ const App: React.FC = () => {
   const handleDownloadImage = (imageUrl: string, index: number) => {
     const link = document.createElement('a');
     link.href = imageUrl;
-    link.download = `atelier-valeria-generated-${index + 1}.png`;
+    link.download = `atelier-valeria-ecom-${index + 1}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
