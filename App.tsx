@@ -144,7 +144,7 @@ const App: React.FC = () => {
   
   const handleLogin = (username: string, password: string): void => {
     // In a real-world application, password hashing (e.g., bcrypt) should be used for security.
-    const correctPassword = 'timtimsim'; // This was previously process.env.LOGIN_PASSWORD which may not be set.
+    const correctPassword = process.env.LOGIN_PASSWORD;
     if (username.toLowerCase() === 'timtimsim' && password === correctPassword) {
       setIsAuthenticated(true);
       setLoginError('');
