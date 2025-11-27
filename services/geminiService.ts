@@ -145,10 +145,10 @@ export const CLOTHES_PROMPT_CONFIG = {
 };
 
 export const SHOES_PROMPT_CONFIG = {
-  style: "Ultra-realistic, high-detail product photograph with a sharp focus on the shoe. Emphasize the materials, texture, and construction. The lighting should highlight the shoe's form and details.",
+  style: "Ultra-realistic, high-detail product photograph with a sharp focus on the shoe. Emphasize the materials, texture, and construction. The lighting should highlight the shoe's form and details. The shoe must be resting on a solid surface with realistic, deep contact shadows to ground the object.",
   exclude: "Exclude distracting background elements, props unless specified, and visible brand names or logos not part of the original shoe design.",
   steps: [
-    "Three-quarter view of a single shoe, as if floating in the center of the frame.",
+    "Three-quarter view of a single shoe resting naturally on the surface, angled slightly towards the camera.",
     "A pair of shoes, one standing upright and the other lying on its side to show the sole and profile.",
     "Direct side profile view of a single shoe.",
     "Close-up detail shot focusing on a unique feature like a buckle, stitching, or texture."
@@ -297,6 +297,8 @@ export const getBasePrompt = (options: GenerationOptions, hasModel: boolean): st
   } else { // shoes
       const { style, exclude } = SHOES_PROMPT_CONFIG;
       base = [style, exclude].filter(Boolean).join(' ');
+
+      negativePrompt += " Exclude floating objects, levitation, flying shoes, or shoes suspended in mid-air. The object must not look pasted on.";
   }
 
   return `${base} ${sceneText} ${lightingText} The final image must look like a high-resolution photograph taken with a professional camera. ${negativePrompt}`;
